@@ -1,0 +1,6 @@
+# ThingsPanel wot-td
+
+Read-only independent connector, SDK v1.1.0, v1.0.0 candidate. Configure an authorized dedicated device network and access point, discover devices/properties, bind one device, verify telemetry, then unbind. Runtime identifiers: wot-td, port 9001, /health. Tenant vouchers hold endpoint and optional/required API key; never put keys in Git. Operator sets DEVICE_ALLOWED_CIDRS to exact authorized destination /32 or /128; deny universal routes, redirects, userinfo, metadata/link-local, and cross-origin WoT forms. Restrict deployment ingress to platform; isolated per-tenant network/instance required. No device commands. No scan.
+
+Build: go test -race ./...; go vet ./...; GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build . and repeat arm64. Dockerfile provided; image ID placeholder must be replaced with actual generated image and signed catalog by maintainer. Real target CE 1.4.10/firmware/hardware and signing remain unverified.
+W3C TD 1.1 explicit URL (Bearer requires HTTPS), scalar JSON readproperty GET forms only, same-origin; observeproperty SSE first complete event per bounded poll (not continuous subscription), no JSON-LD remote context loading, no actions/events/writes. Source https://www.w3.org/TR/wot-thing-description11/ . Each readable property is a separate logical device with value/property/unit and observed_at.

@@ -1,0 +1,1 @@
+ThingsPanel wot-td connector, first-party code Apache-2.0. Derived from official ThingsPanel Connector Kit service-go template. No WebThings or Gladys source code copied; protocol facts only. SDK v1.1.0 is separately licensed/authorized by project owner, not relicensed by this notice. Third-party Go modules retain respective licenses.

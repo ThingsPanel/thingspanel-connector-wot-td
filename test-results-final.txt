@@ -1,0 +1,11 @@
+=== RUN   TestReadOnlyTD
+--- PASS: TestReadOnlyTD (0.00s)
+=== RUN   TestSSE
+--- PASS: TestSSE (0.01s)
+=== RUN   TestSDKEntryAndLifecycle
+--- PASS: TestSDKEntryAndLifecycle (0.00s)
+PASS
+ok  	github.com/ThingsPanel/thingspanel-connector-wot-td	(cached)
+ok  	github.com/ThingsPanel/thingspanel-connector-wot-td	(cached)
+42bd0dbcad7ded9f7ec51099ac6e67c5f8c1218bbca3ed911c7c42bf15d2a0de  /tmp/wot-td-amd64
+8184f20cf311aab6b134ed1604b7e612510e25cb57163a9fd44df55d0fc7124f  /tmp/wot-td-arm64

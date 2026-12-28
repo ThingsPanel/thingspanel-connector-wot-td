@@ -1,0 +1,11 @@
+=== RUN   TestReadOnlyTD
+--- PASS: TestReadOnlyTD (0.01s)
+=== RUN   TestSSE
+--- PASS: TestSSE (0.01s)
+=== RUN   TestDestinationAllowlistAndRedirect
+--- PASS: TestDestinationAllowlistAndRedirect (0.00s)
+=== RUN   TestSDKEntryAndLifecycle
+--- PASS: TestSDKEntryAndLifecycle (0.00s)
+PASS
+ok  	github.com/ThingsPanel/thingspanel-connector-wot-td	0.068s
+ok  	github.com/ThingsPanel/thingspanel-connector-wot-td	1.064s

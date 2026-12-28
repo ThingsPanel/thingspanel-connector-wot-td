@@ -1,0 +1,1 @@
+native real SDK server /health and /api/v1/form/config HTTP 200

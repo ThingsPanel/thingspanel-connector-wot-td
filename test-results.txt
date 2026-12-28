@@ -1,0 +1,6 @@
+ok  	github.com/ThingsPanel/thingspanel-connector-wot-td	0.072s
+ok  	github.com/ThingsPanel/thingspanel-connector-wot-td	1.210s
+error obtaining VCS status: exit status 128
+	Use -buildvcs=false to disable VCS stamping.
+error obtaining VCS status: exit status 128
+	Use -buildvcs=false to disable VCS stamping.

@@ -1,0 +1,43 @@
+import { server, chai, mockAdapter } from '../common';
+import { TEST_USER, createUser, headerAuth, logoutUser } from '../user';
+import * as Constants from '../../constants';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+const run=promisify(execFile);
+describe('ThingsPanel actual TD client', () => {
+  it('reads a virtual thing with real owner token and rejects revoked token',async () => {
+    const jwt=await createUser(server,TEST_USER);
+    const desc={
+      id:'tp-wot-virtual',
+      title:'Virtual test device',
+      '@context':['https://www.w3.org/2022/wot/td/v1.1','https://webthings.io/schemas'],
+      '@type':['OnOffSwitch'],
+      properties:{percent:{'@type':'LevelProperty',type:'number',value:20}}
+    };
+    const created=await chai.request(server).post(Constants.THINGS_PATH).set('Accept','application/json').set(...headerAuth(jwt)).send(desc);
+    expect(created.status).toBe(201);
+    await mockAdapter().addDevice(desc.id,desc);
+    const addr=server.address();
+    if (!addr || typeof addr==='string') throw new Error('gateway HTTPS address missing');
+    const url='https://127.0.0.1:'+addr.port+Constants.THINGS_PATH+'/'+desc.id;
+    const bin=process.env.WOT_REVIEW_BIN;
+    if(!bin) throw new Error('review binary missing');
+    const check=async (phase:string) => {
+      const {stdout}=await run(bin,['-test.run=^TestGatewayWire$','-test.v'],{env:{...process.env,WOT_URL:url,WOT_TOKEN:jwt,WOT_PHASE:phase,DEVICE_ALLOWED_CIDRS:'127.0.0.1/32'},timeout:30000});
+      expect(stdout).toContain('PASS: TestGatewayWire');
+      return stdout;
+    };
+    const first=await check('20');
+    const changed=await chai.request(server).put(Constants.THINGS_PATH+'/'+desc.id+'/properties/percent').type('json').set(...headerAuth(jwt)).send(JSON.stringify(37));
+    expect(changed.status).toBe(204);
+    const second=await check('37');
+    const id=first.match(/gateway scalar and stable ID: (\S+) 20/);
+    expect(id).not.toBeNull();
+    expect(second).toContain('gateway scalar and stable ID: '+id![1]+' 37');
+    await logoutUser(server,jwt);
+    const revoked=await check('revoked');
+    expect(revoked).toContain('gateway revoked token refused');
+    console.log('actual WebThings Gateway 2.0 virtual TD scalar 20→37; stable identity; revoked token refused');
+  });
+});

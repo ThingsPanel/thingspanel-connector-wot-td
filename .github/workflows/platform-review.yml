@@ -1,0 +1,102 @@
+name: WoT native platform review
+on:
+  pull_request:
+    paths:
+      - '**.go'
+      - 'go.*'
+      - 'platform-test/**'
+      - '.github/workflows/platform-review.yml'
+permissions:
+  contents: read
+jobs:
+  native-v149-wire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: unit-test-only
+          POSTGRES_DB: tp_review
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tp_review"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThingsPanel/thingspanel-backend-community
+          ref: 333504939eac3723af937ed5e5171f3ecc3a0dc1
+          path: backend
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.2'
+          cache: false
+      - name: Build official pinned broker ABI
+        run: |
+          set -eux
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libcjson-dev libsqlite3-dev libssl-dev redis-server pkg-config cmake
+          git init /tmp/mosquitto-source
+          git -C /tmp/mosquitto-source fetch --depth 1 https://github.com/eclipse-mosquitto/mosquitto.git 99fa50f30e325609394c324c8ff71cfbbe95d8ab
+          git -C /tmp/mosquitto-source checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/mosquitto-source rev-parse HEAD)" = 99fa50f30e325609394c324c8ff71cfbbe95d8ab
+          cmake -S /tmp/mosquitto-source -B /tmp/mosquitto-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/tmp/mosquitto -DWITH_DOCS=OFF -DWITH_TESTS=OFF -DWITH_BUNDLED_DEPS=ON -DWITH_TLS=ON -DWITH_TLS_PSK=ON -DWITH_WEBSOCKETS=ON -DWITH_WEBSOCKETS_BUILTIN=ON
+          cmake --build /tmp/mosquitto-build --parallel 4
+          cmake --install /tmp/mosquitto-build
+      - name: Exact connector and real native broker wire
+        env:
+          TEST_BROKER_DATABASE_DSN: 'host=127.0.0.1 port=5432 user=postgres password=unit-test-only dbname=tp_review sslmode=disable'
+          TEST_MQTT_NATIVE_E2E: '1'
+          MOSQUITTO_BIN: '/tmp/mosquitto/sbin/mosquitto'
+          MOSQUITTO_INCLUDE_DIR: '/tmp/mosquitto/include'
+          CJSON_INCLUDE_DIR: '/usr/include/cjson'
+          REDIS_SERVER: '/usr/bin/redis-server'
+          LD_LIBRARY_PATH: '/tmp/mosquitto/lib'
+          WOT_REVIEW_BIN: '/tmp/wot-native-wire.test'
+        run: |
+          set -eo pipefail
+          cp platform-test/native_platform_test.go.in native_wire_review_test.go
+          go test -c -o "$WOT_REVIEW_BIN" .
+          cp platform-test/backend_platform_test.go.in backend/internal/app/wot_review_wire_test.go
+          cd backend
+          test "$(git rev-parse HEAD)" = 333504939eac3723af937ed5e5171f3ecc3a0dc1
+          # Only a synthetic fixture copy is changed. Existing production runtime
+          # source, migrations, owner, driver, broker and storage stay exact.
+          python3 - <<'PY'
+          from pathlib import Path
+          # The release's native test fixture only applies SQL001-022,027.
+          # Add omitted exact release migrations (not hand-written substitute schemas).
+          fixture=Path('internal/app/broker_ingress_e2e_test.go')
+          original=fixture.read_text()
+          marker='"022_native_runtime_configuration.sql", "027_health_backlog.sql"'
+          assert original.count(marker)==1
+          fixture.write_text(original.replace(marker,'"022_native_runtime_configuration.sql", "023_automation_effect_dispatch_index.sql", "024_broker_children_lookup.sql", "025_telemetry_pipeline.sql", "026_telemetry_fanout.sql", "027_health_backlog.sql"'))
+          p=Path('internal/app/broker_command_plans_native_test.go')
+          s=p.read_text()
+          # The command-plan fixture's backend producer scope includes a
+          # plugin target requiring a pre-existing active binding. That
+          # fixture authenticates before admitting its device, so stock owner
+          # correctly refuses (CONNACK 5). This telemetry-only test requires
+          # no backend command publish permissions: use the exact existing
+          # subscribe filters and remove only that unused publish grant.
+          start=s.index('Policy:        bc.Policy{Publish: []string{',s.index('Username: "mqtt-e2e-service"'))
+          end=s.index('Subscribe: []string{bc.IngressPrefix',start)
+          assert 'nativeE2EPluginNumber' in s[start:end]
+          s=s[:start]+'Policy:        bc.Policy{'+s[end:]
+          assert s.count('seedNativeE2EPluginData(t, db)')==1
+          s=s.replace('seedNativeE2EPluginData(t, db)','seedNativeE2EPluginData(t, db)\n\tseedWOTReview(t, db)')
+          marker='\tdevice := connectNativeE2EDevice(t, ctx, brokerAddr)'
+          assert s.count(marker)==1
+          s=s.replace(marker,'\tif os.Getenv("WOT_REVIEW_BIN") != "" { runWOTReview(t, ctx, db, brokerAddr); return }\n'+marker)
+          p.write_text(s)
+          PY
+          go test -count=1 -v ./internal/app -run '^TestPlannedCommandNativeMosquittoPostgresE2E$' | tee /tmp/native-wire.log
+          grep -q 'trusted TD→native broker→PG phase=3 current=42 online=1 history=3' /tmp/native-wire.log
+          grep -q -- '--- PASS: TestPlannedCommandNativeMosquittoPostgresE2E' /tmp/native-wire.log
+          ! grep -q -- '--- SKIP:' /tmp/native-wire.log

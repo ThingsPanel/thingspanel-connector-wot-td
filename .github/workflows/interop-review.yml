@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: WebThingsIO/gateway
-          ref: 9e07eb7f0323dcdcbabf8268d47b4b38499b60dc
+          ref: d53b87cf4b8cf968b3829761db6dbe6ee3f4540d
           path: gateway
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -40,7 +40,7 @@ jobs:
           set -eux
           cp review/thingspanel-wot-test.ts.in gateway/src/test/integration/thingspanel-wot-test.ts
           cd gateway
-          test "$(git rev-parse HEAD)" = 9e07eb7f0323dcdcbabf8268d47b4b38499b60dc
+          test "$(git rev-parse HEAD)" = d53b87cf4b8cf968b3829761db6dbe6ee3f4540d
           CPPFLAGS="-DPNG_ARM_NEON_OPT=0" npm ci
           npm run build
       - name: Real local HTTPS owner session, virtual thing and revocation

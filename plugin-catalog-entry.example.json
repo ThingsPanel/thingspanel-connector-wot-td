@@ -1,6 +1,6 @@
 {
   "id": "wot-td",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "service",
   "description": "wot-td read-only connector",
   "image_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
@@ -29,9 +29,18 @@
         "sub_topic_prefix": "plugin/wot-td/",
         "http_address": "{alias}:{http_port}"
       }
-    }
+    },
+    "network_alias": "wot-td"
   },
   "identity": {
     "token_env": "TP_PLUGIN_RUNTIME_TOKEN"
+  },
+  "env_user": {
+    "DEVICE_ALLOWED_CIDRS": {
+      "description": "Explicit operator-approved exact device/site IP CIDRs; no /0 or shared management networks. Require dedicated per-tenant isolation.",
+      "pattern": "[0-9A-Fa-f:.]+/(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])(?: *, *[0-9A-Fa-f:.]+/(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))*",
+      "required": true,
+      "secret": false
+    }
   }
 }

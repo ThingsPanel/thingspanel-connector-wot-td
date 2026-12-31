@@ -1,0 +1,38 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+func TestGatewayWire(t *testing.T) {
+	url, token, phase := os.Getenv("WOT_URL"), os.Getenv("WOT_TOKEN"), os.Getenv("WOT_PHASE")
+	if url == "" || token == "" {
+		t.Fatal("isolated gateway fixture inputs missing")
+	}
+	c, e := newServiceClient(map[string]any{"base_url": url, "api_key": token})
+	if e != nil {
+		t.Fatal(e)
+	}
+	ds, e := c.devices(context.Background())
+	if phase == "revoked" {
+		if e == nil || e.Error() != "upstream HTTP 401" || len(ds) != 0 {
+			t.Fatal("revoked session accepted")
+		}
+		t.Log("gateway revoked token refused")
+		return
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := json.Number(phase)
+	for _, d := range ds {
+		if d.Type == "percent" && d.Value == want {
+			t.Log("gateway scalar and stable ID:", d.ID, d.Value)
+			return
+		}
+	}
+	t.Fatalf("actual gateway expected percent %s, got %v", phase, ds)
+}

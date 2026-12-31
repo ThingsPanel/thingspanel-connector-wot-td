@@ -105,57 +105,78 @@ func (c *serviceClient) devices(ctx context.Context) ([]remoteDevice, error) {
 	}
 	sort.Strings(keys)
 	out := []remoteDevice{}
-	for _, k := range keys {
-		p := td.Properties[k]
-		if p.WriteOnly || !namePattern.MatchString(k) {
-			continue
-		}
-		if p.Type != "number" && p.Type != "integer" && p.Type != "boolean" && p.Type != "string" {
-			continue
-		}
-		for _, f := range p.Forms {
-			sse := f.Subprotocol == "sse" && operation(f.Op, "observeproperty")
-			if (!sse && (!operation(f.Op, "readproperty") || f.Subprotocol != "")) || (f.Method != "" && f.Method != "GET") || (f.ContentType != "" && f.ContentType != "application/json") {
+	// Read current values first across all properties. SSE is a bounded
+	// observation fallback, never a substitute for an immediate read.
+	observed := map[string]bool{}
+	cutoff := ""
+	for _, observe := range []bool{false, true} {
+		for _, k := range keys {
+			if observed[k] || (cutoff != "" && k > cutoff) {
 				continue
 			}
-			u, e := base.Parse(f.Href)
-			if e != nil || f.Href == "" || u.Host != c.td.Host || u.Scheme != c.td.Scheme || u.User != nil || u.Fragment != "" || u.RawQuery != "" || strings.ContainsAny(f.Href, "{}") {
+			p := td.Properties[k]
+			if p.WriteOnly || !namePattern.MatchString(k) {
 				continue
 			}
-			var v any
-			if sse {
-				e = firstSSE(ctx, c.http, u.String(), head, &v)
-			} else {
-				e = getJSON(ctx, c.http, u.String(), head, &v)
-			}
-			if e != nil {
+			if p.Type != "number" && p.Type != "integer" && p.Type != "boolean" && p.Type != "string" {
 				continue
 			}
-			ok := false
-			switch p.Type {
-			case "number":
-				_, ok = v.(json.Number)
-			case "integer":
-				if n, t := v.(json.Number); t {
-					_, e = n.Int64()
-					ok = e == nil
+			for _, f := range p.Forms {
+				sse := f.Subprotocol == "sse" && operation(f.Op, "observeproperty")
+				if sse != observe {
+					continue
 				}
-			case "boolean":
-				_, ok = v.(bool)
-			case "string":
-				s, t := v.(string)
-				ok = t && len(s) <= 1024
+				if (!sse && (!operation(f.Op, "readproperty") || f.Subprotocol != "")) || (f.Method != "" && f.Method != "GET") || (f.ContentType != "" && f.ContentType != "application/json") {
+					continue
+				}
+				u, e := base.Parse(f.Href)
+				if e != nil || f.Href == "" || u.Host != c.td.Host || u.Scheme != c.td.Scheme || u.User != nil || u.Fragment != "" || u.RawQuery != "" || strings.ContainsAny(f.Href, "{}") {
+					continue
+				}
+				var v any
+				if sse {
+					eventCtx, eventCancel := context.WithTimeout(ctx, 2*time.Second)
+					e = firstSSE(eventCtx, c.http, u.String(), head, &v)
+					eventCancel()
+				} else {
+					e = getJSON(ctx, c.http, u.String(), head, &v)
+				}
+				if e != nil {
+					continue
+				}
+				ok := false
+				switch p.Type {
+				case "number":
+					_, ok = v.(json.Number)
+				case "integer":
+					if n, t := v.(json.Number); t {
+						_, e = n.Int64()
+						ok = e == nil
+					}
+				case "boolean":
+					_, ok = v.(bool)
+				case "string":
+					s, t := v.(string)
+					ok = t && len(s) <= 1024
+				}
+				if !ok {
+					continue
+				}
+				observed[k] = true
+				out = append(out, remoteDevice{ID: stable(c.td.String() + "|" + td.ID + "|" + k), Name: td.Title + " / " + k, Type: k, Value: v, Unit: p.Unit, UpdatedAt: time.Now().UTC()})
+				break
 			}
-			if !ok {
-				continue
+			if len(out) >= 32 {
+				sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
+				out = out[:32]
+				cutoff = out[31].Type
+				if !observe {
+					break
+				}
 			}
-			out = append(out, remoteDevice{ID: stable(c.td.String() + "|" + td.ID + "|" + k), Name: td.Title + " / " + k, Type: k, Value: v, Unit: p.Unit, UpdatedAt: time.Now().UTC()})
-			break
-		}
-		if len(out) >= 32 {
-			break
 		}
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
 	return out, nil
 }
 func telemetry(d *remoteDevice) map[string]any {

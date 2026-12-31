@@ -1,0 +1,95 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+	"project/internal/model"
+	"project/internal/storage"
+)
+
+func seedWOTReview(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	now := time.Now().UTC()
+	config := "{\"sub_topic_prefix\":\"plugin/wot-td/\"}"
+	plugin := model.ServicePlugin{ID: "wot-review-plugin", Name: "WoT fixture", ServiceIdentifier: "wot-td", ServiceType: 2, ServiceConfig: &config, CreateAt: now, UpdateAt: now}
+	if e := db.Create(&plugin).Error; e != nil {
+		t.Fatal(e)
+	}
+	access := model.ServiceAccess{ID: "wot-review-access", Name: "fixture", ServicePluginID: plugin.ID, Voucher: "{}", TenantID: nativeE2ETenant, CreateAt: now, UpdateAt: now}
+	if e := db.Create(&access).Error; e != nil {
+		t.Fatal(e)
+	}
+	other := "{\"heartbeat\":0,\"online_timeout\":0}"
+	dc := model.DeviceConfig{ID: "wot-review-config", Name: "explicit status", TenantID: nativeE2ETenant, DeviceType: "1", OtherConfig: &other, CreatedAt: now, UpdatedAt: now}
+	if e := db.Create(&dc).Error; e != nil {
+		t.Fatal(e)
+	}
+	way := "B"
+	for _, id := range []string{"wot-review-device"} {
+		d := model.Device{ID: id, TenantID: nativeE2ETenant, DeviceNumber: "number-" + id, Voucher: fmt.Sprintf("{\"username\":%q}", "voucher-"+id), IsEnabled: "enabled", ActivateFlag: "active", AccessWay: &way, ServiceAccessID: &access.ID, DeviceConfigID: &dc.ID}
+		if e := db.Create(&d).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
+func runWOTReview(t *testing.T, ctx context.Context, db *gorm.DB, broker string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := os.Getenv("WOT_REVIEW_BIN")
+	if bin == "" {
+		t.Fatal("missing actual connector test binary")
+	}
+	childCtx, cancel := context.WithTimeout(ctx, 210*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(childCtx, bin, "-test.run=^TestWOTPlatformWire$", "-test.v")
+	cmd.Env = append(os.Environ(), "WOT_REVIEW_BROKER="+broker, "WOT_REVIEW_DIR="+dir)
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if e := cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		cancel()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+		t.Log(out.String())
+	}()
+	for i, value := range []float64{20, 37, 37, 42} {
+		waitNativeE2E(t, 35*time.Second, "connector sent phase", func() bool { _, e := os.Stat(filepath.Join(dir, fmt.Sprintf("phase-%d", i))); return e == nil })
+		id := "wot-review-device"
+		online, history := int16(1), int64(i+1)
+		if i >= 2 {
+			history--
+		}
+		if i == 2 {
+			online = 0
+		}
+		waitNativeE2E(t, 15*time.Second, fmt.Sprintf("WoT phase %d current=%v online=%d history=%d", i, value, online, history), func() bool {
+			var v, raw storage.TelemetryCurrentData
+			var d model.Device
+			var n int64
+			return db.Where("tenant_id=? AND device_id=? AND key='value'", nativeE2ETenant, id).Take(&v).Error == nil && v.NumberV != nil && *v.NumberV == value &&
+				db.Where("tenant_id=? AND device_id=? AND key='property'", nativeE2ETenant, id).Take(&raw).Error == nil && raw.StringV != nil && *raw.StringV == "percent" &&
+				db.Where("tenant_id=? AND id=?", nativeE2ETenant, id).Take(&d).Error == nil && d.IsOnline == online &&
+				db.Table("telemetry_datas").Where("tenant_id=? AND device_id=? AND key='value'", nativeE2ETenant, id).Count(&n).Error == nil && n == history
+		})
+		t.Logf("trusted TD→native broker→PG phase=%d current=%v online=%d history=%d", i, value, online, history)
+		if e := os.WriteFile(filepath.Join(dir, fmt.Sprintf("ack-%d", i)), []byte("ok"), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := cmd.Wait(); e != nil {
+		t.Fatalf("connector failed: %v %s", e, out.String())
+	}
+}

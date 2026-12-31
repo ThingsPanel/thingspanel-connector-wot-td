@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	sdk "github.com/thingspanel/device-connector-sdk-go"
+)
+
+func TestWOTPlatformWire(t *testing.T) {
+	broker, dir := os.Getenv("WOT_REVIEW_BROKER"), os.Getenv("WOT_REVIEW_DIR")
+	if broker == "" || dir == "" {
+		t.Fatal("isolated fixture inputs missing")
+	}
+	var mu sync.Mutex
+	reading, revoked := 20, false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != "GET" {
+			http.Error(w, "read only", 405)
+			return
+		}
+		if revoked || r.Header.Get("Authorization") != "Bearer synthetic-owner" {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/things/lab" {
+			json.NewEncoder(w).Encode(map[string]any{"id": "https://" + r.Host + "/things/lab", "base": "https://" + r.Host + "/", "title": "Lab TD", "properties": map[string]any{"percent": map[string]any{"type": "number", "forms": []map[string]any{{"href": "/things/lab/properties/percent"}}}}})
+		} else if r.URL.Path == "/things/lab/properties/percent" {
+			fmt.Fprint(w, reading)
+		} else {
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cert := filepath.Join(t.TempDir(), "lab-ca.pem")
+	if e := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("SSL_CERT_FILE", cert)
+	t.Setenv("DEVICE_ALLOWED_CIDRS", "127.0.0.1/32")
+	h := newHandler(sdk.ConnectorInfo{MQTTBroker: broker})
+	ctx := context.Background()
+	cfg := map[string]any{"base_url": srv.URL + "/things/lab", "api_key": "synthetic-owner"}
+	result, e := h.ListDevices(ctx, sdk.DeviceListRequest{Voucher: marshal(cfg), Page: 1, PageSize: 10})
+	if e != nil || result.Total != 1 || len(result.List) != 1 {
+		t.Fatalf("TD discovery: %v, %v", result, e)
+	}
+	pc := parseMap(result.List[0].ProtocolConfig)
+	for _, k := range []string{"remote_id", "metric", "device_number"} {
+		cfg[k] = pc[k]
+	}
+	if e := h.OnDeviceAdd(ctx, sdk.DeviceAddRequest{DeviceID: "wot-review-device", DeviceConfig: cfg, AccessToken: "voucher-wot-review-device"}); e != nil {
+		t.Fatal(e)
+	}
+	defer h.OnDeviceDelete(ctx, sdk.DeviceDeleteRequest{DeviceID: "wot-review-device"})
+	for i, v := range []int{20, 37, 37, 42} {
+		mu.Lock()
+		reading = v
+		revoked = i == 2
+		mu.Unlock()
+		if i != 2 {
+			r, e := h.ListDevices(ctx, sdk.DeviceListRequest{Voucher: marshal(cfg), Page: 1, PageSize: 10})
+			if e != nil || r.Total != 1 || r.List[0].DeviceNumber != result.List[0].DeviceNumber {
+				t.Fatalf("phase %d stable discovery", i)
+			}
+		}
+		h.publishTelemetry(ctx)
+		if e := os.WriteFile(filepath.Join(dir, fmt.Sprintf("phase-%d", i)), []byte("ready"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		deadline := time.Now().Add(35 * time.Second)
+		for {
+			if _, e := os.Stat(filepath.Join(dir, fmt.Sprintf("ack-%d", i))); e == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("phase %d backend did not acknowledge", i)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+}

@@ -16,3 +16,6 @@
 - 正式 All-in-One v1.4.10 的默认后端镜像是 v1.4.9。仍需正式签名安装、租户网络隔离、真实部署证书/用户授权及硬件现场验收。当前文档为评审资料，不是可安装发布包。
 
 参考：[W3C TD 1.1](https://www.w3.org/TR/wot-thing-description11/) · [WebThings Gateway 开发说明](https://webthings.io/docs/gateway/hacking/).
+
+## 2027-01-01 Agent 安装复核
+[真实双架构隔离验收](https://github.com/ThingsPanel/thingspanel-connector-wot-td/actions/runs/53027080105) AMD64 / ARM64 均成功。使用实际 v121 Agent 及候选本地归档的真实哈希和大小，但签名为临时实验根。实验容器为非 root、只读、无挂载；局域网**无令牌**合成 HTTP 端点即时读出 0 / false，有界 SSE 回退 17.25，静默 SSE 不造样本，跨域跳转不接受；未授权地址、明文 Bearer、未信任的自签 TLS 均拒绝，未向服务器发送令牌；恢复相同身份，撤销后容器停止。仍需客户现场有效 TLS 和授权；不能靠关闭证书校验、临时实验信任或未声明安装参数解决。旧 Gateway 2.0 的可信 HTTPS 软件互操作已经另行验证，此次不代表现场实机或正式上架。
